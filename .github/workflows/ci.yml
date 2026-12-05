@@ -1,5 +1,3 @@
-name: CI
-
 on:
   pull_request:
     branches: [master]
@@ -17,7 +15,7 @@ jobs:
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "24"
+          node-version-file: '.nvmrc'
           cache: pnpm
 
       - run: pnpm install --frozen-lockfile
@@ -37,7 +35,7 @@ jobs:
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "24"
+          node-version-file: '.nvmrc'
           cache: pnpm
 
       - run: pnpm install --frozen-lockfile
@@ -49,7 +47,7 @@ jobs:
         run: |
           VERSION=$(jq -r .version manifest.json)
           TAG="v$VERSION"
-          XPI="certcheck-$VERSION.xpi"
+          XPI="dist/certcheck-$VERSION.xpi"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$XPI" --clobber
           else

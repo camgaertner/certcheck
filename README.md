@@ -8,7 +8,7 @@ A Firefox extension that checks if the TLS certificate chain of the sites you vi
 
 ## Why make this?
 
-Although we don't know everything yet, recent news points to an issue with ECC P-256. See (schneier)[https://www.schneier.com/blog/archives/2026/12/nsa-urging-transition-to-post-quantum-cryptography.html], (google)[https://blog.google/security/keeping-https-connections-safe-in-chrome/].
+Although we don't know everything yet, recent news points to an issue with ECC P-256. See [schneier](https://www.schneier.com/blog/archives/2026/12/nsa-urging-transition-to-post-quantum-cryptography.html), [google](https://blog.google/security/keeping-https-connections-safe-in-chrome/).
 
 If data sent to such sites may be compromised, now or in the future (see [Harvest now, decrypt later](https://en.wikipedia.org/wiki/Harvest_now,_decrypt_later)), then I want to know before using & sending my data to such sites.
 
