@@ -176,9 +176,6 @@ function originOf(url: string): string | undefined {
   }
 }
 
-// Certs belong to an origin (scheme+host+port), not an exact URL, so the
-// cache is keyed by origin. This also keeps webRequest's fragment-less URLs
-// consistent with tabs.Tab.url, which includes the fragment.
 const tabOrigin = new Map<number, string>();
 const originCertInfo = new Map<string, CertInfo>();
 
@@ -305,9 +302,13 @@ async function checkTabSecurity(tabId: number, requestId: string, url: string): 
   }
 }
 
+function isRedirectStatus(statusCode: number): boolean {
+  return statusCode >= 300 && statusCode < 400;
+}
+
 browser.webRequest.onHeadersReceived.addListener(
   (details) => {
-    if (details.tabId >= 0) {
+    if (details.tabId >= 0 && !isRedirectStatus(details.statusCode)) {
       latestRequestIdForTab.set(details.tabId, details.requestId);
       void checkTabSecurity(details.tabId, details.requestId, details.url);
     }
