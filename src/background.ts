@@ -1,3 +1,5 @@
+import { ExpiringCache } from "./cache";
+
 export interface ChainCertInfo {
   label: string;
   subject: string;
@@ -178,12 +180,25 @@ function originOf(url: string | undefined): string | undefined {
   }
 }
 
-const originCertInfo = new Map<string, CertInfo>();
-
+const MAX_CACHE_ENTRIES = 1024;
+const CACHE_TTL_MS = 3 * 24 * 60 * 60 * 1000;
 const CACHE_KEY_PREFIX = "cert:";
 
-function persistCertInfo(origin: string, info: CertInfo): void {
-  void browser.storage.session.set({ [CACHE_KEY_PREFIX + origin]: info });
+interface StoredCertInfo {
+  info: CertInfo;
+  expiresAt: number;
+}
+
+const originCertInfo = new ExpiringCache<CertInfo>(MAX_CACHE_ENTRIES);
+
+function rememberCertInfo(origin: string, info: CertInfo): void {
+  const expiresAt = Date.now() + CACHE_TTL_MS;
+  const evictedOrigin = originCertInfo.set(origin, info, expiresAt);
+  const stored: StoredCertInfo = { info, expiresAt };
+  void browser.storage.local.set({ [CACHE_KEY_PREFIX + origin]: stored });
+  if (evictedOrigin !== undefined) {
+    void browser.storage.local.remove(CACHE_KEY_PREFIX + evictedOrigin);
+  }
 }
 
 async function updateCurrentTabOrigin(url: string | undefined) {
@@ -221,12 +236,23 @@ async function GetCurrentTabInfo() {
   }
 }
 
-const cacheLoaded = browser.storage.session.get(null).then((stored) => {
+const cacheLoaded = browser.storage.local.get(null).then((stored) => {
+  const now = Date.now();
+  const removedKeys: string[] = [];
+
   for (const [key, value] of Object.entries(stored)) {
-    if (key.startsWith(CACHE_KEY_PREFIX)) {
-      originCertInfo.set(key.slice(CACHE_KEY_PREFIX.length), value as CertInfo);
+    if (!key.startsWith(CACHE_KEY_PREFIX)) continue;
+    const { info, expiresAt } = value as StoredCertInfo;
+    if (expiresAt <= now) {
+      removedKeys.push(key);
+      continue;
     }
+    const origin = key.slice(CACHE_KEY_PREFIX.length);
+    const evictedOrigin = originCertInfo.set(origin, info, expiresAt);
+    if (evictedOrigin !== undefined) removedKeys.push(CACHE_KEY_PREFIX + evictedOrigin);
   }
+
+  if (removedKeys.length > 0) void browser.storage.local.remove(removedKeys);
 });
 
 type IconState = "secure" | "unsecure" | "pqc";
@@ -289,8 +315,7 @@ async function collectSecurityInfo(tabId: number, requestId: string, url: string
       validTo: leaf?.validity?.end ?? 0,
       isEV: securityInfo.isExtendedValidation ?? false,
     };
-    originCertInfo.set(origin, info);
-    persistCertInfo(origin, info);
+    rememberCertInfo(origin, info);
   } catch (error) {
     console.error("CertCheck: failed to inspect certificate for tab", tabId, error);
   }
@@ -306,7 +331,7 @@ browser.webRequest.onHeadersReceived.addListener(
   ["blocking"],
 );
 
-browser.tabs.onActivated.addListener((info) => {
+browser.tabs.onActivated.addListener((_info) => {
   updateCurrentTabOrigin(undefined);
 });
 
