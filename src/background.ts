@@ -168,29 +168,37 @@ function labelForChainPosition(index: number, length: number): string {
   return `Intermediate ${index}`;
 }
 
-const tabUrl = new Map<number, string>();
-const urlCertInfo = new Map<string, CertInfo>();
+function originOf(url: string): string | undefined {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return undefined;
+  }
+}
+
+const tabOrigin = new Map<number, string>();
+const originCertInfo = new Map<string, CertInfo>();
 
 const CACHE_KEY_PREFIX = "cert:";
 
-function persistCertInfo(url: string, info: CertInfo): void {
-  void browser.storage.session.set({ [CACHE_KEY_PREFIX + url]: info });
+function persistCertInfo(origin: string, info: CertInfo): void {
+  void browser.storage.session.set({ [CACHE_KEY_PREFIX + origin]: info });
 }
 
 const cacheLoaded = browser.storage.session.get(null).then((stored) => {
   for (const [key, value] of Object.entries(stored)) {
     if (key.startsWith(CACHE_KEY_PREFIX)) {
-      urlCertInfo.set(key.slice(CACHE_KEY_PREFIX.length), value as CertInfo);
+      originCertInfo.set(key.slice(CACHE_KEY_PREFIX.length), value as CertInfo);
     }
   }
 });
 
-async function resolveTabUrl(tabId: number): Promise<string | undefined> {
-  const cached = tabUrl.get(tabId);
+async function resolveTabOrigin(tabId: number): Promise<string | undefined> {
+  const cached = tabOrigin.get(tabId);
   if (cached !== undefined) return cached;
   try {
     const tab = await browser.tabs.get(tabId);
-    return tab.url;
+    return tab.url !== undefined ? originOf(tab.url) : undefined;
   } catch {
     return undefined;
   }
@@ -198,8 +206,8 @@ async function resolveTabUrl(tabId: number): Promise<string | undefined> {
 
 async function getInfoForTab(tabId: number): Promise<CertInfo | undefined> {
   await cacheLoaded;
-  const url = await resolveTabUrl(tabId);
-  return url !== undefined ? urlCertInfo.get(url) : undefined;
+  const origin = await resolveTabOrigin(tabId);
+  return origin !== undefined ? originCertInfo.get(origin) : undefined;
 }
 
 const latestRequestIdForTab = new Map<number, string>();
@@ -236,10 +244,12 @@ function applyIconForActiveTab(): void {
 }
 
 async function checkTabSecurity(tabId: number, requestId: string, url: string): Promise<void> {
-  tabUrl.set(tabId, url);
+  const origin = originOf(url);
+  if (origin === undefined) return;
+  tabOrigin.set(tabId, origin);
   await cacheLoaded;
 
-  if (urlCertInfo.has(url)) {
+  if (originCertInfo.has(origin)) {
     if (tabId === activeTabId) applyIconForActiveTab();
     return;
   }
@@ -282,8 +292,8 @@ async function checkTabSecurity(tabId: number, requestId: string, url: string): 
       validTo: leaf?.validity?.end ?? 0,
       isEV: securityInfo.isExtendedValidation ?? false,
     };
-    urlCertInfo.set(url, info);
-    persistCertInfo(url, info);
+    originCertInfo.set(origin, info);
+    persistCertInfo(origin, info);
     if (tabId === activeTabId) applyIconForActiveTab();
   } catch (error) {
     if (latestRequestIdForTab.get(tabId) !== requestId) return;
@@ -292,9 +302,13 @@ async function checkTabSecurity(tabId: number, requestId: string, url: string): 
   }
 }
 
+function isRedirectStatus(statusCode: number): boolean {
+  return statusCode >= 300 && statusCode < 400;
+}
+
 browser.webRequest.onHeadersReceived.addListener(
   (details) => {
-    if (details.tabId >= 0) {
+    if (details.tabId >= 0 && !isRedirectStatus(details.statusCode)) {
       latestRequestIdForTab.set(details.tabId, details.requestId);
       void checkTabSecurity(details.tabId, details.requestId, details.url);
     }
@@ -304,7 +318,7 @@ browser.webRequest.onHeadersReceived.addListener(
 );
 
 browser.tabs.onRemoved.addListener((tabId) => {
-  tabUrl.delete(tabId);
+  tabOrigin.delete(tabId);
   latestRequestIdForTab.delete(tabId);
   if (tabId === activeTabId) activeTabId = undefined;
 });
@@ -316,7 +330,8 @@ browser.tabs.onActivated.addListener(({ tabId }) => {
 
 browser.tabs.onUpdated.addListener((tabId, changeInfo) => {
   if (changeInfo.url) {
-    tabUrl.set(tabId, changeInfo.url);
+    const origin = originOf(changeInfo.url);
+    if (origin !== undefined) tabOrigin.set(tabId, origin);
     applyIconForActiveTab();
   }
 });
@@ -333,9 +348,9 @@ browser.runtime.onMessage.addListener((message: unknown) => {
   if (request?.type === "get-cert-info" && typeof request.tabId === "number") {
     return (async (): Promise<CertInfoResponse | null> => {
       await cacheLoaded;
-      const url = await resolveTabUrl(request.tabId as number);
-      const info = url !== undefined ? urlCertInfo.get(url) : undefined;
-      return info && url !== undefined ? { ...info, url } : null;
+      const origin = await resolveTabOrigin(request.tabId as number);
+      const info = origin !== undefined ? originCertInfo.get(origin) : undefined;
+      return info && origin !== undefined ? { ...info, url: origin } : null;
     })();
   }
   return undefined;
