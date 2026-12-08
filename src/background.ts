@@ -344,5 +344,3 @@ browser.runtime.onMessage.addListener((message: unknown) => {
 // wake up
 browser.action.onClicked.addListener(() => { });
 browser.windows.onFocusChanged.addListener(() => { });
-browser.webNavigation.onBeforeNavigate.addListener(() => { });
-browser.webNavigation.onDOMContentLoaded.addListener(() => { });
