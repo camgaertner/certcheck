@@ -22,7 +22,6 @@ export interface CertInfoResponse extends CertInfo {
 
 export interface GetCertInfoMessage {
   type: "get-cert-info";
-  tabId: number;
 }
 
 const SECURE_ICON: browser._manifest.IconPath = {
@@ -168,7 +167,10 @@ function labelForChainPosition(index: number, length: number): string {
   return `Intermediate ${index}`;
 }
 
-function originOf(url: string): string | undefined {
+function originOf(url: string | undefined): string | undefined {
+  if (!url) {
+    return undefined;
+  }
   try {
     return new URL(url).origin;
   } catch {
@@ -176,13 +178,47 @@ function originOf(url: string): string | undefined {
   }
 }
 
-const tabOrigin = new Map<number, string>();
 const originCertInfo = new Map<string, CertInfo>();
 
 const CACHE_KEY_PREFIX = "cert:";
 
 function persistCertInfo(origin: string, info: CertInfo): void {
   void browser.storage.session.set({ [CACHE_KEY_PREFIX + origin]: info });
+}
+
+async function updateCurrentTabOrigin(url: string | undefined) {
+  if (!url) {
+    const [tab] = await browser.tabs.query({ active: true, lastFocusedWindow: true });
+    url = tab?.url;
+  }
+  if (!url) {
+    return;
+  }
+
+  const origin = originOf(url);
+  if (!origin) {
+    return;
+  }
+  void browser.storage.session.set({ "currentOrigin": origin });
+
+  // Update icon
+  cacheLoaded.then(() => {
+    const info = originCertInfo.get(origin);
+    applyIcon(iconStateFor(info))
+  });
+}
+
+async function GetCurrentTabInfo() {
+  const { currentOrigin } = await browser.storage.session.get('currentOrigin');
+  if (typeof currentOrigin !== "string") {
+    return undefined;
+  }
+  await cacheLoaded;
+  const info = originCertInfo.get(currentOrigin);
+  if (info) {
+    applyIcon(iconStateFor(info))
+    return {...info, url: currentOrigin}
+  }
 }
 
 const cacheLoaded = browser.storage.session.get(null).then((stored) => {
@@ -192,27 +228,6 @@ const cacheLoaded = browser.storage.session.get(null).then((stored) => {
     }
   }
 });
-
-async function resolveTabOrigin(tabId: number): Promise<string | undefined> {
-  const cached = tabOrigin.get(tabId);
-  if (cached !== undefined) return cached;
-  try {
-    const tab = await browser.tabs.get(tabId);
-    return tab.url !== undefined ? originOf(tab.url) : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-async function getInfoForTab(tabId: number): Promise<CertInfo | undefined> {
-  await cacheLoaded;
-  const origin = await resolveTabOrigin(tabId);
-  return origin !== undefined ? originCertInfo.get(origin) : undefined;
-}
-
-const latestRequestIdForTab = new Map<number, string>();
-
-let activeTabId: number | undefined;
 
 type IconState = "secure" | "unsecure" | "pqc";
 
@@ -234,25 +249,10 @@ async function applyIcon(state: IconState): Promise<void> {
   await browser.action.setTitle({ title });
 }
 
-function applyIconForActiveTab(): void {
-  const tabId = activeTabId;
-  if (tabId === undefined) {
-    void applyIcon(iconStateFor(undefined));
-    return;
-  }
-  void getInfoForTab(tabId).then((info) => applyIcon(iconStateFor(info)));
-}
-
-async function checkTabSecurity(tabId: number, requestId: string, url: string): Promise<void> {
+async function collectSecurityInfo(tabId: number, requestId: string, url: string): Promise<void> {
   const origin = originOf(url);
   if (origin === undefined) return;
-  tabOrigin.set(tabId, origin);
   await cacheLoaded;
-
-  if (originCertInfo.has(origin)) {
-    if (tabId === activeTabId) applyIconForActiveTab();
-    return;
-  }
 
   try {
     const securityInfo = await browser.webRequest.getSecurityInfo(requestId, {
@@ -260,10 +260,7 @@ async function checkTabSecurity(tabId: number, requestId: string, url: string): 
       rawDER: true,
     });
 
-    if (latestRequestIdForTab.get(tabId) !== requestId) return;
-
     if (!securityInfo || (securityInfo.state !== "secure" && securityInfo.state !== "weak")) {
-      if (tabId === activeTabId) applyIconForActiveTab();
       return;
     }
 
@@ -294,63 +291,48 @@ async function checkTabSecurity(tabId: number, requestId: string, url: string): 
     };
     originCertInfo.set(origin, info);
     persistCertInfo(origin, info);
-    if (tabId === activeTabId) applyIconForActiveTab();
   } catch (error) {
-    if (latestRequestIdForTab.get(tabId) !== requestId) return;
-    if (tabId === activeTabId) applyIconForActiveTab();
     console.error("CertCheck: failed to inspect certificate for tab", tabId, error);
   }
 }
 
-function isRedirectStatus(statusCode: number): boolean {
-  return statusCode >= 300 && statusCode < 400;
-}
-
 browser.webRequest.onHeadersReceived.addListener(
   (details) => {
-    if (details.tabId >= 0 && !isRedirectStatus(details.statusCode)) {
-      latestRequestIdForTab.set(details.tabId, details.requestId);
-      void checkTabSecurity(details.tabId, details.requestId, details.url);
+    if (details.tabId >= 0) {
+      void collectSecurityInfo(details.tabId, details.requestId, details.url);
     }
   },
-  { urls: ["<all_urls>"], types: ["main_frame"] },
+  { urls: ["<all_urls>"], types: ["main_frame", "xmlhttprequest", "media", "image", "stylesheet"] },
   ["blocking"],
 );
 
-browser.tabs.onRemoved.addListener((tabId) => {
-  tabOrigin.delete(tabId);
-  latestRequestIdForTab.delete(tabId);
-  if (tabId === activeTabId) activeTabId = undefined;
+browser.tabs.onActivated.addListener((info) => {
+  updateCurrentTabOrigin(undefined);
 });
 
-browser.tabs.onActivated.addListener(({ tabId }) => {
-  activeTabId = tabId;
-  applyIconForActiveTab();
-});
-
-browser.tabs.onUpdated.addListener((tabId, changeInfo) => {
-  if (changeInfo.url) {
-    const origin = originOf(changeInfo.url);
-    if (origin !== undefined) tabOrigin.set(tabId, origin);
-    applyIconForActiveTab();
+browser.tabs.onUpdated.addListener((_tabId, changeInfo, tab) => {
+  if (changeInfo.url && tab.active) {
+    updateCurrentTabOrigin(changeInfo.url);
   }
 });
 
+browser.windows.onFocusChanged.addListener(() => {
+  updateCurrentTabOrigin(undefined);
+});
+
 void browser.tabs.query({ active: true, currentWindow: true }).then(([tab]) => {
-  if (tab?.id !== undefined) {
-    activeTabId = tab.id;
-    applyIconForActiveTab();
+  if (tab?.url) {
+    updateCurrentTabOrigin(tab.url);
   }
 });
 
 browser.runtime.onMessage.addListener((message: unknown) => {
   const request = message as Partial<GetCertInfoMessage>;
-  if (request?.type === "get-cert-info" && typeof request.tabId === "number") {
+  if (request?.type === "get-cert-info") {
     return (async (): Promise<CertInfoResponse | null> => {
       await cacheLoaded;
-      const origin = await resolveTabOrigin(request.tabId as number);
-      const info = origin !== undefined ? originCertInfo.get(origin) : undefined;
-      return info && origin !== undefined ? { ...info, url: origin } : null;
+      const info = await GetCurrentTabInfo();
+      return info || null;
     })();
   }
   return undefined;
@@ -358,4 +340,3 @@ browser.runtime.onMessage.addListener((message: unknown) => {
 
 // wake up
 browser.action.onClicked.addListener(() => { });
-browser.windows.onFocusChanged.addListener(() => { });

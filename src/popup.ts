@@ -97,12 +97,7 @@ function render(info: CertInfoResponse | null): void {
 }
 
 async function main(): Promise<void> {
-  const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
-  if (!tab?.id) {
-    render(null);
-    return;
-  }
-  const message: GetCertInfoMessage = { type: "get-cert-info", tabId: tab.id };
+  const message: GetCertInfoMessage = { type: "get-cert-info" };
   const info = (await browser.runtime.sendMessage(message)) as CertInfoResponse | null;
   render(info);
 }
