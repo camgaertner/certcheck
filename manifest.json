@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "CertCheck",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "description": "A Firefox extension that checks if the TLS certificate chain of the sites you visit contains an elliptic curve public key using the P-256 elliptic curve (ECC P-256). If so, it shows a warning icon.",
   "browser_specific_settings": {
     "gecko": {
