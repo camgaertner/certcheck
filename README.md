@@ -2,6 +2,8 @@
 
 A Firefox extension that checks if the TLS certificate chain of the sites you visit contains an elliptic curve public key using the P-256 elliptic curve (ECC P-256). If so, it shows a warning icon.
 
+<a href="https://addons.mozilla.org/en-US/firefox/addon/certchecker/"><img src="./img/get.png" alt="Firefox addons logo"></a>
+
 ## Example:
 
 <img src="./img/screenshot.png" alt="screenshot showing Hacker News using a p-256 cert" width="500" />
