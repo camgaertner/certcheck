@@ -1,6 +1,6 @@
 import { ExpiringCache } from "./cache";
 import { UNSECURE_ICON, PQC_ICON, SECURE_ICON } from "./icon";
-import { CertInfo, ChainCertInfo, GetCertInfoMessage, CertInfoResponse, Tlv, KeyInspection, StoredCertInfo, IconState } from "./types";
+import { CertInfo, ChainCertInfo, GetCertInfoMessage, CertInfoResponse, Tlv, KeyInspection, StoredCertInfo } from "./types";
 
 const OID_RSA_ENCRYPTION = [0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01];
 const OID_EC_PUBLIC_KEY = [0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01];

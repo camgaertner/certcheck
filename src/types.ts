@@ -40,5 +40,3 @@ export interface StoredCertInfo {
   info: CertInfo;
   expiresAt: number;
 }
-
-export type IconState = "secure" | "unsecure" | "pqc";
