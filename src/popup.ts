@@ -1,4 +1,4 @@
-import type { CertInfoResponse, GetCertInfoMessage } from "./background";
+import { CertInfoResponse, GetCertInfoMessage } from "./types";
 
 function formatDate(ms: number): string {
   if (!ms) return "unknown";

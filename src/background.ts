@@ -1,54 +1,6 @@
 import { ExpiringCache } from "./cache";
-
-export interface ChainCertInfo {
-  label: string;
-  subject: string;
-  keyAlgorithm: string;
-  isP256: boolean;
-}
-
-export interface CertInfo {
-  state: string;
-  isP256: boolean;
-  isPqc: boolean;
-  chain: ChainCertInfo[];
-  issuer: string;
-  validFrom: number;
-  validTo: number;
-  isEV: boolean;
-}
-
-export interface CertInfoResponse extends CertInfo {
-  url: string;
-}
-
-export interface GetCertInfoMessage {
-  type: "get-cert-info";
-}
-
-const SECURE_ICON: browser._manifest.IconPath = {
-  16: "icons/secure-16.png",
-  32: "icons/secure-32.png",
-  48: "icons/secure-48.png",
-  96: "icons/secure-96.png",
-  128: "icons/secure-128.png",
-};
-
-const UNSECURE_ICON: browser._manifest.IconPath = {
-  16: "icons/unsecure-16.png",
-  32: "icons/unsecure-32.png",
-  48: "icons/unsecure-48.png",
-  96: "icons/unsecure-96.png",
-  128: "icons/unsecure-128.png",
-};
-
-const PQC_ICON: browser._manifest.IconPath = {
-  16: "icons/pqc-16.png",
-  32: "icons/pqc-32.png",
-  48: "icons/pqc-48.png",
-  96: "icons/pqc-96.png",
-  128: "icons/pqc-128.png",
-};
+import { UNSECURE_ICON, PQC_ICON, SECURE_ICON } from "./icon";
+import { CertInfo, ChainCertInfo, GetCertInfoMessage, CertInfoResponse, Tlv, KeyInspection, StoredCertInfo, IconState } from "./types";
 
 const OID_RSA_ENCRYPTION = [0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01];
 const OID_EC_PUBLIC_KEY = [0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01];
@@ -60,11 +12,13 @@ const OID_ML_KEM_512 = [0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x04, 0x01];
 const OID_ML_KEM_768 = [0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x04, 0x02];
 const OID_ML_KEM_1024 = [0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x04, 0x03];
 
-interface Tlv {
-  tag: number;
-  start: number;
-  end: number;
-}
+const UNKNOWN_KEY: KeyInspection = { keyAlgorithm: "unknown", isP256: false, isMlkem: false };
+
+const MAX_CACHE_ENTRIES = 1024;
+const CACHE_TTL_MS = 3 * 24 * 60 * 60 * 1000;
+const CACHE_KEY_PREFIX = "cert:";
+
+const originCertInfo = new ExpiringCache<CertInfo>(MAX_CACHE_ENTRIES);
 
 function readTlv(der: Uint8Array, offset: number): Tlv {
   const tag = der[offset];
@@ -105,13 +59,6 @@ function bytesEqual(der: Uint8Array, start: number, end: number, expected: numbe
   return true;
 }
 
-interface KeyInspection {
-  keyAlgorithm: string;
-  isP256: boolean;
-  isMlkem: boolean;
-}
-
-const UNKNOWN_KEY: KeyInspection = { keyAlgorithm: "unknown", isP256: false, isMlkem: false };
 
 function inspectPublicKey(rawDer: number[]): KeyInspection {
   try {
@@ -169,7 +116,7 @@ function labelForChainPosition(index: number, length: number): string {
   return `Intermediate ${index}`;
 }
 
-function originOf(url: string | undefined): string | undefined {
+function GetOrigin(url: string | undefined): string | undefined {
   if (!url) {
     return undefined;
   }
@@ -180,105 +127,15 @@ function originOf(url: string | undefined): string | undefined {
   }
 }
 
-const MAX_CACHE_ENTRIES = 1024;
-const CACHE_TTL_MS = 3 * 24 * 60 * 60 * 1000;
-const CACHE_KEY_PREFIX = "cert:";
-
-interface StoredCertInfo {
-  info: CertInfo;
-  expiresAt: number;
-}
-
-const originCertInfo = new ExpiringCache<CertInfo>(MAX_CACHE_ENTRIES);
-
-function rememberCertInfo(origin: string, info: CertInfo): void {
-  const expiresAt = Date.now() + CACHE_TTL_MS;
-  const evictedOrigin = originCertInfo.set(origin, info, expiresAt);
-  const stored: StoredCertInfo = { info, expiresAt };
-  void browser.storage.local.set({ [CACHE_KEY_PREFIX + origin]: stored });
-  if (evictedOrigin !== undefined) {
-    void browser.storage.local.remove(CACHE_KEY_PREFIX + evictedOrigin);
-  }
-}
-
-async function updateCurrentTabOrigin(url: string | undefined) {
-  if (!url) {
-    const [tab] = await browser.tabs.query({ active: true, lastFocusedWindow: true });
-    url = tab?.url;
-  }
-  if (!url) {
-    return;
-  }
-
-  const origin = originOf(url);
-  if (!origin) {
-    return;
-  }
-  void browser.storage.session.set({ "currentOrigin": origin });
-
-  // Update icon
-  cacheLoaded.then(() => {
-    const info = originCertInfo.get(origin);
-    applyIcon(iconStateFor(info))
-  });
-}
-
-async function GetCurrentTabInfo() {
-  const { currentOrigin } = await browser.storage.session.get('currentOrigin');
-  if (typeof currentOrigin !== "string") {
-    return undefined;
-  }
-  await cacheLoaded;
-  const info = originCertInfo.get(currentOrigin);
-  if (info) {
-    applyIcon(iconStateFor(info))
-    return {...info, url: currentOrigin}
-  }
-}
-
-const cacheLoaded = browser.storage.local.get(null).then((stored) => {
-  const now = Date.now();
-  const removedKeys: string[] = [];
-
-  for (const [key, value] of Object.entries(stored)) {
-    if (!key.startsWith(CACHE_KEY_PREFIX)) continue;
-    const { info, expiresAt } = value as StoredCertInfo;
-    if (expiresAt <= now) {
-      removedKeys.push(key);
-      continue;
-    }
-    const origin = key.slice(CACHE_KEY_PREFIX.length);
-    const evictedOrigin = originCertInfo.set(origin, info, expiresAt);
-    if (evictedOrigin !== undefined) removedKeys.push(CACHE_KEY_PREFIX + evictedOrigin);
-  }
-
-  if (removedKeys.length > 0) void browser.storage.local.remove(removedKeys);
-});
-
-type IconState = "secure" | "unsecure" | "pqc";
-
-function iconStateFor(info: CertInfo | undefined): IconState {
-  if (info?.isP256) return "unsecure";
-  if (info?.isPqc) return "pqc";
-  return "secure";
-}
-
-async function applyIcon(state: IconState): Promise<void> {
-  const path = state === "unsecure" ? UNSECURE_ICON : state === "pqc" ? PQC_ICON : SECURE_ICON;
-  const title =
-    state === "unsecure"
-      ? "CertCheck: P-256 certificate detected"
-      : state === "pqc"
-        ? "CertCheck: post-quantum (ML-KEM) key exchange"
-        : "CertCheck: secure";
-  await browser.action.setIcon({ path });
-  await browser.action.setTitle({ title });
-}
-
 async function collectSecurityInfo(tabId: number, requestId: string, url: string): Promise<void> {
-  const origin = originOf(url);
+  const origin = GetOrigin(url);
   if (origin === undefined) return;
-  await cacheLoaded;
+  await originCertInfoCacheLoaded;
+
+  // Exists
+  if (originCertInfo.get(origin)) {
+    return;
+  }
 
   try {
     const securityInfo = await browser.webRequest.getSecurityInfo(requestId, {
@@ -315,53 +172,135 @@ async function collectSecurityInfo(tabId: number, requestId: string, url: string
       validTo: leaf?.validity?.end ?? 0,
       isEV: securityInfo.isExtendedValidation ?? false,
     };
-    rememberCertInfo(origin, info);
+
+    // Save
+    const expiresAt = Date.now() + CACHE_TTL_MS;
+    const evictedOrigin = originCertInfo.set(origin, info, expiresAt);
+    const stored: StoredCertInfo = { info, expiresAt };
+    void browser.storage.local.set({ [CACHE_KEY_PREFIX + origin]: stored });
+    if (evictedOrigin !== undefined) {
+      void browser.storage.local.remove(CACHE_KEY_PREFIX + evictedOrigin);
+    }
   } catch (error) {
     console.error("CertCheck: failed to inspect certificate for tab", tabId, error);
   }
 }
 
-browser.webRequest.onHeadersReceived.addListener(
-  (details) => {
-    if (details.tabId >= 0) {
-      void collectSecurityInfo(details.tabId, details.requestId, details.url);
+async function updateCurrentTabOrigin(url: string | undefined) {
+  if (!url) {
+    const [tab] = await browser.tabs.query({ active: true, lastFocusedWindow: true });
+    url = tab?.url;
+  }
+  if (!url) {
+    return;
+  }
+
+  const origin = GetOrigin(url);
+  if (!origin) {
+    return;
+  }
+  void browser.storage.session.set({ "currentOrigin": origin });
+
+  // Update icon
+  originCertInfoCacheLoaded.then(() => {
+    const info = originCertInfo.get(origin);
+    applyIcon(info)
+  });
+}
+
+async function GetCurrentTabInfo() {
+  const { currentOrigin } = await browser.storage.session.get('currentOrigin');
+  if (typeof currentOrigin !== "string") {
+    return undefined;
+  }
+  await originCertInfoCacheLoaded;
+  const info = originCertInfo.get(currentOrigin);
+  if (info) {
+    applyIcon(info)
+    return { ...info, url: currentOrigin }
+  }
+}
+
+async function applyIcon(info: CertInfo | undefined): Promise<void> {
+  let path = SECURE_ICON;
+  let title = "CertCheck: secure";
+
+  if (info?.isP256) {
+    path = UNSECURE_ICON;
+    title = "CertCheck: P-256 certificate detected";
+  } else if (info?.isPqc) {
+    path = PQC_ICON;
+    title = "CertCheck: post-quantum (ML-KEM) key exchange";
+  }
+
+  await browser.action.setIcon({ path });
+  await browser.action.setTitle({ title });
+}
+
+// Cache
+const originCertInfoCacheLoaded = browser.storage.local.get(null).then((stored) => {
+  const now = Date.now();
+  const removedKeys: string[] = [];
+
+  for (const [key, value] of Object.entries(stored)) {
+    if (!key.startsWith(CACHE_KEY_PREFIX)) continue;
+    const { info, expiresAt } = value as StoredCertInfo;
+    if (expiresAt <= now) {
+      removedKeys.push(key);
+      continue;
     }
-  },
-  { urls: ["<all_urls>"], types: ["main_frame", "xmlhttprequest", "media", "image", "stylesheet"] },
-  ["blocking"],
-);
-
-browser.tabs.onActivated.addListener((_info) => {
-  updateCurrentTabOrigin(undefined);
-});
-
-browser.tabs.onUpdated.addListener((_tabId, changeInfo, tab) => {
-  if (changeInfo.url && tab.active) {
-    updateCurrentTabOrigin(changeInfo.url);
+    const origin = key.slice(CACHE_KEY_PREFIX.length);
+    const evictedOrigin = originCertInfo.set(origin, info, expiresAt);
+    if (evictedOrigin !== undefined) {
+      removedKeys.push(CACHE_KEY_PREFIX + evictedOrigin)
+    }
   }
+
+  if (removedKeys.length > 0) void browser.storage.local.remove(removedKeys);
 });
 
-browser.windows.onFocusChanged.addListener(() => {
-  updateCurrentTabOrigin(undefined);
-});
+{ // Listeners
+  browser.webRequest.onHeadersReceived.addListener(
+    (details) => {
+      if (details.tabId >= 0) {
+        void collectSecurityInfo(details.tabId, details.requestId, details.url);
+      }
+    },
+    { urls: ["<all_urls>"], types: ["main_frame", "xmlhttprequest", "media", "image", "stylesheet"] },
+    ["blocking"],
+  );
 
-void browser.tabs.query({ active: true, currentWindow: true }).then(([tab]) => {
-  if (tab?.url) {
-    updateCurrentTabOrigin(tab.url);
-  }
-});
+  browser.tabs.onActivated.addListener((_info) => {
+    updateCurrentTabOrigin(undefined);
+  });
 
-browser.runtime.onMessage.addListener((message: unknown) => {
-  const request = message as Partial<GetCertInfoMessage>;
-  if (request?.type === "get-cert-info") {
-    return (async (): Promise<CertInfoResponse | null> => {
-      await cacheLoaded;
-      const info = await GetCurrentTabInfo();
-      return info || null;
-    })();
-  }
-  return undefined;
-});
+  browser.tabs.onUpdated.addListener((_tabId, changeInfo, tab) => {
+    if (changeInfo.url && tab.active) {
+      updateCurrentTabOrigin(changeInfo.url);
+    }
+  });
 
-// wake up
-browser.action.onClicked.addListener(() => { });
+  browser.windows.onFocusChanged.addListener(() => {
+    updateCurrentTabOrigin(undefined);
+  });
+
+  void browser.tabs.query({ active: true, currentWindow: true }).then(([tab]) => {
+    if (tab?.url) {
+      updateCurrentTabOrigin(tab.url);
+    }
+  });
+
+  browser.runtime.onMessage.addListener((message: unknown) => {
+    const request = message as Partial<GetCertInfoMessage>;
+    if (request?.type === "get-cert-info") {
+      return (async (): Promise<CertInfoResponse | null> => {
+        await originCertInfoCacheLoaded;
+        const info = await GetCurrentTabInfo();
+        return info || null;
+      })();
+    }
+    return undefined;
+  });
+
+  browser.action.onClicked.addListener(() => { });
+}

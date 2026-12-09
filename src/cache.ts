@@ -16,15 +16,15 @@ export class ExpiringCache<V> {
   set(key: string, value: V, expiresAt: number): string | undefined {
     this.entries.set(key, { value, expiresAt });
     if (this.entries.size <= this.maxEntries) return undefined;
-    return this.evictSoonestToExpire();
+    return this.evictOldest();
   }
 
-  private evictSoonestToExpire(): string | undefined {
+  private evictOldest(): string | undefined {
     let evictKey: string | undefined;
-    let smallestExpiresAt = Infinity;
+    let smallestExpiry = Infinity;
     for (const [key, entry] of this.entries) {
-      if (entry.expiresAt < smallestExpiresAt) {
-        smallestExpiresAt = entry.expiresAt;
+      if (entry.expiresAt < smallestExpiry) {
+        smallestExpiry = entry.expiresAt;
         evictKey = key;
       }
     }
