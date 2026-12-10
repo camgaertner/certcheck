@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "CertCheck",
-  "version": "1.0.6",
+  "version": "1.0.7",
   "description": "A Firefox extension that checks if the sites you visit may be vulnerable to attacks on ECC P-256. If so, it shows a warning icon.",
   "browser_specific_settings": {
     "gecko": {

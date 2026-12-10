@@ -18,7 +18,7 @@ If data sent to such sites may be compromised, now or in the future (see [Harves
 
 ## Icons
 * default (grey)
-* ECC P-256 detected (grey with red slash)
+* ECC P-256 detected w/ weak exchange algo (grey with red slash)
 * Using MLKEM cert, and no P-256 in the cert chain (green)
 
 ## Can't you already see this in Firefox
