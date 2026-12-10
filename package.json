@@ -1,9 +1,9 @@
 {
   "name": "certcheck",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "private": true,
   "type": "module",
-  "description": "A Firefox extension that checks if the TLS certificate chain of the sites you visit contains an elliptic curve public key using the P-256 elliptic curve (ECC P-256). If so, it shows a warning icon.",
+  "description": "A Firefox extension that checks if the sites you visit may be vulnerable to attacks on ECC P-256. If so, it shows a warning icon.",
   "packageManager": "pnpm@12.14.0",
   "scripts": {
     "build": "node build.ts",

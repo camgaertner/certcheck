@@ -171,6 +171,7 @@ async function collectSecurityInfo(tabId: number, requestId: string, url: string
       validFrom: leaf?.validity?.start ?? 0,
       validTo: leaf?.validity?.end ?? 0,
       isEV: securityInfo.isExtendedValidation ?? false,
+      exchangeAlgorithm: securityInfo.keaGroupName ?? ""
     };
 
     // Save
@@ -224,8 +225,9 @@ async function GetCurrentTabInfo() {
 async function applyIcon(info: CertInfo | undefined): Promise<void> {
   let path = SECURE_ICON;
   let title = "CertCheck: secure";
+  const unsafe = info && info.isP256 && (info.exchangeAlgorithm.toLowerCase() == "x25519" || info.exchangeAlgorithm.toLowerCase() == "p256");
 
-  if (info?.isP256) {
+  if (unsafe) {
     path = UNSECURE_ICON;
     title = "CertCheck: P-256 certificate detected";
   } else if (info?.isPqc) {

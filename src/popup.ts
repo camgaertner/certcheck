@@ -38,14 +38,17 @@ function renderEmpty(root: HTMLElement): void {
 }
 
 function renderBanner(root: HTMLElement, info: CertInfoResponse): void {
-  const className = info.isP256 ? "banner-danger" : info.isPqc ? "banner-pqc" : "banner-ok";
+  const unsafe = info.isP256 && (info.exchangeAlgorithm.toLowerCase() == "x25519" || info.exchangeAlgorithm.toLowerCase() == "p256");
+  const className = unsafe ? "banner-danger" : info.isPqc ? "banner-pqc" : "banner-ok";
   const banner = el("div", { className: `banner ${className}` });
-  if (info.isP256) {
-    banner.append(el("strong", { text: "P-256 key found in the certificate chain." }));
+  if (unsafe) {
+    banner.append(el("strong", { text: `P-256 key used in the certificate chain with a weaker key exchange algorithm (${info.exchangeAlgorithm}).` }));
     banner.append(document.createTextNode(`Your information may be at risk on this site.`));
   } else if (info.isPqc) {
     banner.append(el("strong", { text: "Post-quantum key." }));
     banner.append(document.createTextNode("This site's certificate uses an ML-KEM key, resistant to future quantum attacks."));
+  } else if (info.isP256) {
+    banner.textContent = `P-256 was used but with a strong key exchange algorithm (${info.exchangeAlgorithm}).`;
   } else {
     banner.textContent = "No P-256 key detected in this certificate chain.";
   }

@@ -14,6 +14,7 @@ export interface CertInfo {
   validFrom: number;
   validTo: number;
   isEV: boolean;
+  exchangeAlgorithm: string;
 }
 
 export interface CertInfoResponse extends CertInfo {
